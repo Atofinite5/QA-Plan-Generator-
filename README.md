@@ -41,38 +41,46 @@ AI-powered test case generation from requirements. Describe a feature, get struc
 
 ### 2.1 Component Diagram
 
-```
-┌──────────────────────────────────────────────────────────────────────────┐
-│  Browser — Next.js App Router (React 19)                                │
-│                                                                          │
-│  Landing Page           → RequirementForm + features                    │
-│  Results View           → CoverageSummary + TestCaseCard list            │
-│  Plans List             → /plans — all saved plans                       │
-│  Plan Detail            → /plans/[id] — full plan with editing           │
-└────────────────────────────┬─────────────────────────────────────────────┘
-                             │  fetch() /api/*
-┌────────────────────────────▼─────────────────────────────────────────────┐
-│  Next.js API Routes (Serverless Functions)                               │
-│                                                                          │
-│  POST /api/plans                                                         │
-│    └── generateTestCases()  ── Groq (LLM) ── parseAIResponse()          │
-│    └── savePlan()            ── SQLite (better-sqlite3)                  │
-│    └── calculateCoverage()   ── pure function (no LLM)                   │
-│                                                                          │
-│  PATCH /api/plans/[id]/test-cases/[tcId]                                 │
-│    └── updateTestCase()     ── SQLite                                    │
-│                                                                          │
-│  POST /api/plans/[id]/versions                                           │
-│    └── saveVersion()        ── SQLite (full snapshot)                    │
-└────────────────────────────┬─────────────────────────────────────────────┘
-                             │
-                    ┌────────▼────────┐
-                    │  SQLite         │
-                    │  qa-assistant.db│
-                    │  ├─ plans       │
-                    │  ├─ test_cases  │
-                    │  └─ versions    │
-                    └─────────────────┘
+```mermaid
+flowchart LR
+    subgraph Browser["Browser — Next.js App Router (React 19)"]
+        Landing["Landing Page<br/>RequirementForm + features"]
+        Results["Results View<br/>CoverageSummary + TestCaseCards"]
+        Plans["Plans List<br/>/plans"]
+        Detail["Plan Detail<br/>/plans/[id]"]
+    end
+
+    subgraph API["Next.js API Routes (Serverless Functions)"]
+        Create["POST /api/plans"]
+        Update["PATCH /api/plans/[id]/test-cases/[tcId]"]
+        Version["POST /api/plans/[id]/versions"]
+    end
+
+    subgraph Core["Core Business Logic"]
+        AI["ai.ts<br/>generateTestCases()<br/>Groq LLM + fallback"]
+        Coverage["coverage.ts<br/>calculateCoverage()<br/>findDuplicates()<br/>findIncomplete()"]
+    end
+
+    subgraph LLM["LLM Provider"]
+        Groq["Groq<br/>llama-3.3-70b-versatile"]
+    end
+
+    subgraph Store["Persistence"]
+        DB[("SQLite<br/>qa-assistant.db<br/>plans · test_cases · versions")]
+    end
+
+    Landing --> Create
+    Results --> Update
+    Plans --> Create
+    Detail --> Update
+
+    Create --> AI
+    Create --> Coverage
+    Create --> DB
+    Update --> DB
+    Version --> DB
+
+    AI --> Groq
 ```
 
 ### 2.2 Two-Layer Brain
@@ -90,28 +98,43 @@ The system separates AI generation from deterministic analysis — this is the c
 
 ## 3. Core Workflow
 
-```
-  ┌─────────────┐     ┌──────────────┐     ┌───────────────┐
-  │ 1. INPUT     │────►│ 2. AI GEN    │────►│ 3. ANALYSE   │
-  │  Title       │     │  Groq API    │     │  Coverage    │
-  │  Requirement │     │  → test cases│     │  Duplicates  │
-  │  ACs         │     │  → assumptions│    │  Incomplete  │
-  │  Impl. notes │     │  → warnings  │     │              │
-  └─────────────┘     └──────────────┘     └──────┬────────┘
-                                                  │
-                                          ┌──────▼────────┐
-                                          │ 4. REVIEW      │
-                                          │  Approve       │
-                                          │  Reject        │
-                                          │  Edit          │
-                                          │  Reprioritise  │
-                                          └──────┬────────┘
-                                                  │
-                                          ┌──────▼────────┐
-                                          │ 5. SAVE       │
-                                          │  Versioned    │
-                                          │  snapshot     │
-                                          └───────────────┘
+```mermaid
+flowchart LR
+    subgraph Input["1. INPUT"]
+        Title["Title"]
+        Req["Requirement"]
+        ACs["Acceptance Criteria"]
+        Impl["Implementation Notes"]
+    end
+
+    subgraph Gen["2. AI GENERATION"]
+        Groq["Groq API<br/>llama-3.3-70b-versatile"]
+        Cases["Test Cases"]
+        Assumptions["Assumptions"]
+        Warnings["Warnings"]
+    end
+
+    subgraph Analyse["3. ANALYSIS"]
+        Cov["Coverage Scoring"]
+        Dup["Duplicate Detection"]
+        Inc["Incomplete Detection"]
+    end
+
+    subgraph Review["4. REVIEW"]
+        Approve["Approve"]
+        Reject["Reject"]
+        Edit["Edit"]
+        Reprio["Reprioritise"]
+    end
+
+    subgraph Save["5. SAVE"]
+        Snap["Versioned Snapshot<br/>SQLite"]
+    end
+
+    Input --> Gen
+    Gen --> Analyse
+    Analyse --> Review
+    Review --> Save
 ```
 
 **Step-by-step:**
